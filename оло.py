@@ -4,6 +4,7 @@ import random
 import requests
 import io
 import threading
+import math
 
 # Initialize Pygame
 pygame.init()
@@ -30,6 +31,8 @@ sfx_vol = 1.0
 # Default fonts
 font = pygame.font.Font(None, 48)
 small_font = pygame.font.Font(None, 24)
+# VHS overlay font
+vhs_font = pygame.font.Font(None, 32)
 
 # Resources to load
 scream_sound = None
@@ -138,6 +141,7 @@ def show_loading_screen():
         filled_rect = pygame.Rect(bar_rect.x, bar_rect.y, progress_width, bar_rect.height)
         pygame.draw.rect(screen, WHITE, filled_rect)
 
+        draw_vhs_overlay()
         pygame.display.flip()
         clock.tick(2)
 
@@ -230,6 +234,63 @@ def display_text(text, pos, color=WHITE, font=font, center=True):
     text_rect = text_surface.get_rect(center=pos) if center else text_surface.get_rect(topleft=pos)
     screen.blit(text_surface, text_rect)
 
+# Format time like: AM 11:55 / MAR. 23 2020
+def get_vhs_timestamp_lines(struct_time=None):
+    if struct_time is None:
+        struct_time = time.localtime()
+    months = [
+        "JAN.", "FEB.", "MAR.", "APR.", "MAY.", "JUN.",
+        "JUL.", "AUG.", "SEP.", "OCT.", "NOV.", "DEC."
+    ]
+    hour24 = struct_time.tm_hour
+    ampm = "AM" if hour24 < 12 else "PM"
+    hour12 = hour24 % 12 or 12
+    time_line = f"{ampm} {hour12:02d}:{struct_time.tm_min:02d}"
+    date_line = f"{months[struct_time.tm_mon - 1]} {struct_time.tm_mday:02d} {struct_time.tm_year}"
+    return time_line, date_line
+
+# Draw PLAY and timestamp at left edges
+def draw_vhs_overlay():
+    time_line, date_line = get_vhs_timestamp_lines()
+    display_text("PLAY ▶", (12, 10), WHITE, vhs_font, center=False)
+    display_text(time_line, (12, screen_height - 56), WHITE, vhs_font, center=False)
+    display_text(date_line, (12, screen_height - 28), WHITE, vhs_font, center=False)
+
+# Draw image with hover animation
+def draw_photo_with_hover(photo_surface, top_left_pos, hovered):
+    rect = pygame.Rect(top_left_pos[0], top_left_pos[1], 200, 150)
+    if not photo_surface:
+        pygame.draw.rect(screen, WHITE, rect, 2)
+        display_text("Photo", (rect.x + 6, rect.y + 6), WHITE, small_font, center=False)
+        return rect
+
+    if not hovered:
+        border_rect = rect.inflate(10, 10)
+        pygame.draw.rect(screen, WHITE, border_rect, 2)
+        screen.blit(photo_surface, rect.topleft)
+        return rect
+
+    # Hovered: slight zoom, tilt and chromatic layers
+    t = pygame.time.get_ticks() / 1000.0
+    scale = 1.06 + 0.02 * math.sin(t * 8.0)
+    new_w = int(200 * scale)
+    new_h = int(150 * scale)
+    enlarged = pygame.transform.smoothscale(photo_surface, (new_w, new_h))
+    angle = math.sin(t * 10.0) * 0.8
+    enlarged = pygame.transform.rotate(enlarged, angle)
+    draw_x = rect.x - (new_w - 200) // 2
+    draw_y = rect.y - (new_h - 150) // 2
+    # Chromatic aberration
+    layer_c = enlarged.copy(); layer_c.fill((0, 255, 255), special_flags=pygame.BLEND_RGB_ADD)
+    layer_r = enlarged.copy(); layer_r.fill((255, 0, 0), special_flags=pygame.BLEND_RGB_ADD)
+    screen.blit(layer_c, (draw_x - 1, draw_y))
+    screen.blit(layer_r, (draw_x + 1, draw_y))
+    screen.blit(enlarged, (draw_x, draw_y))
+    # Occasional glitch stripe
+    if random.random() < 0.15:
+        stripe_y = draw_y + random.randint(0, new_h - 6)
+        pygame.draw.rect(screen, (0, 255, 200), (draw_x - 6, stripe_y, new_w + 12, 3))
+    return rect
 # Slider class for settings
 class Slider:
     def __init__(self, x, y, w, h, min_val, max_val, initial_val, label):
@@ -334,7 +395,7 @@ def settings_screen():
             button.draw()
 
         apply_tv_distortion(screen, "minimum")
-
+        draw_vhs_overlay()
         pygame.display.flip()
         clock.tick(60)
 
@@ -378,11 +439,8 @@ def intro_screen():
             display_text(text, (screen_width // 2, 100 + i * 50), WHITE, small_font)
         display_text("Play", (screen_width - 60, 20), WHITE, small_font)
         pygame.draw.polygon(screen, GREEN, [(screen_width - 40, 10), (screen_width - 40, 30), (screen_width - 20, 20)])  # Play triangle
-        elapsed_time = int(time.time() - start_time)
-        display_text(f"Time: {elapsed_time}s", (screen_width - 100, screen_height - 40), WHITE, small_font)
-
         apply_tv_distortion(screen, "minimum")
-
+        draw_vhs_overlay()
         pygame.display.flip()
         clock.tick(60)
 
@@ -416,7 +474,7 @@ def main_menu():
             button.draw()
 
         apply_tv_distortion(screen, "minimum")
-
+        draw_vhs_overlay()
         pygame.display.flip()
         clock.tick(60)
 
@@ -477,15 +535,12 @@ def game_screen():
             screen.fill(BLACK)
             display_text(f"Level {level}/10: Which photo disturbs you?", (screen_width // 2, 50), WHITE, font)
 
-            # Display photos with labels
+            # Display photos with hover animation
+            mouse_pos = pygame.mouse.get_pos()
             for i, (photo, pos) in enumerate(zip(current_photos, positions)):
-                if photo:
-                    border_rect = pygame.Rect(pos[0]-5, pos[1]-5, 210, 160)
-                    pygame.draw.rect(screen, WHITE, border_rect, 2)
-                    screen.blit(photo, pos)
-                else:
-                    pygame.draw.rect(screen, WHITE, pygame.Rect(pos[0], pos[1], 200, 150), 2)
-                    display_text(f"Photo {i+1}", (pos[0] + 100, pos[1] + 75), WHITE, small_font)
+                rect = pygame.Rect(pos[0], pos[1], 200, 150)
+                hovered = rect.collidepoint(mouse_pos)
+                draw_photo_with_hover(photo, pos, hovered)
 
             frame_count += 1
             if frame_count % 150 == 0:  # Rarer, every ~2.5 seconds at 60 FPS
@@ -503,10 +558,8 @@ def game_screen():
                         pygame.draw.rect(screen, WHITE, pygame.Rect(pos[0], pos[1], 200, 150), 2)
                         display_text(f"Photo {i+1}", (pos[0] + 100, pos[1] + 75), WHITE, small_font)
 
-            elapsed_time = int(time.time() - start_time)
-            display_text(f"Time: {elapsed_time}s", (screen_width - 100, screen_height - 40), WHITE, small_font)
             apply_tv_distortion(screen, intensity)
-
+            draw_vhs_overlay()
             pygame.display.flip()
             clock.tick(60)
 
